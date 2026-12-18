@@ -1,0 +1,43 @@
+{{- if eq .Values.provider "aws" }}
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: {{ .Values.nodeClass.name }}
+  labels:
+    {{- include "cost-aware-nodes.labels" . | nindent 4 }}
+spec:
+  role: {{ required "nodeRole is required when provider is aws" .Values.nodeRole | quote }}
+  amiSelectorTerms:
+    - alias: {{ .Values.nodeClass.amiAlias | quote }}
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: {{ required "clusterName is required when provider is aws" .Values.clusterName | quote }}
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: {{ .Values.clusterName | quote }}
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: {{ .Values.nodeClass.rootVolumeSize }}
+        volumeType: gp3
+        encrypted: true
+        deleteOnTermination: true
+  # Pods cannot reach the instance metadata service: one network hop is allowed and a token
+  # is required.
+  metadataOptions:
+    httpTokens: required
+    httpPutResponseHopLimit: 1
+  {{- with .Values.tags }}
+  tags:
+    {{- range $key, $value := . }}
+    {{ $key | quote }}: {{ $value | quote }}
+    {{- end }}
+  {{- end }}
+{{- else if eq .Values.provider "kwok" }}
+apiVersion: karpenter.kwok.sh/v1alpha1
+kind: KWOKNodeClass
+metadata:
+  name: {{ .Values.nodeClass.name }}
+  labels:
+    {{- include "cost-aware-nodes.labels" . | nindent 4 }}
+{{- end }}

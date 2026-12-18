@@ -1,0 +1,35 @@
+# A workload that must not be interrupted, for example a database or a singleton. The
+# toleration and the node selector send it to the On-Demand pool "stable". Pods without the
+# toleration never run there.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledger
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: ledger
+  template:
+    metadata:
+      labels:
+        app: ledger
+        team: payments
+        cost-center: "2000"
+    spec:
+      nodeSelector:
+        workload-class: stable
+      tolerations:
+        - key: workload-class
+          operator: Equal
+          value: stable
+          effect: NoSchedule
+      containers:
+        - name: ledger
+          image: public.ecr.aws/docker/library/nginx:1.27
+          resources:
+            requests:
+              cpu: "2"
+              memory: 4Gi
+            limits:
+              memory: 4Gi

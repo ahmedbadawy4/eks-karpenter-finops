@@ -1,0 +1,16 @@
+# Static values for the Karpenter Helm chart (oci://public.ecr.aws/karpenter/karpenter).
+# settings.clusterName and settings.interruptionQueue come from Terraform:
+#   terraform output -json karpenter_chart_values > karpenter-values.generated.json
+
+# Run the controller on the fixed system nodes, never on nodes that it manages itself.
+nodeSelector:
+  karpenter.sh/controller: "true"
+
+# The controller must resolve names without depending on the cluster DNS that it helps to start.
+dnsPolicy: Default
+
+settings:
+  featureGates:
+    # Replace a Spot node with a cheaper Spot node. Without it Karpenter consolidates a
+    # Spot node only by deleting it.
+    spotToSpotConsolidation: true

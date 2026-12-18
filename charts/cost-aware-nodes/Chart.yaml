@@ -1,0 +1,6 @@
+apiVersion: v2
+name: cost-aware-nodes
+description: Karpenter NodePools and node class that favour Spot and remove idle nodes, plus admission policies that require cost labels and resource requests.
+type: application
+version: 0.1.0
+appVersion: "1.15"

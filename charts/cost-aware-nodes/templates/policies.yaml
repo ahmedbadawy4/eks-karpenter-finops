@@ -1,0 +1,47 @@
+{{- if .Values.policies.enabled }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: require-cost-allocation
+  labels:
+    {{- include "cost-aware-nodes.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets", "daemonsets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs", "cronjobs"]
+  variables:
+    # A CronJob keeps its pod template one level deeper than the other kinds.
+    - name: template
+      expression: "has(object.spec.template) ? object.spec.template : object.spec.jobTemplate.spec.template"
+    - name: labels
+      expression: "has(variables.template.metadata) && has(variables.template.metadata.labels) ? variables.template.metadata.labels : {}"
+    - name: containers
+      expression: "variables.template.spec.containers + (has(variables.template.spec.initContainers) ? variables.template.spec.initContainers : [])"
+  validations:
+    - expression: "{{ .Values.policies.requiredLabels | toJson | replace "\"" "'" }}.all(k, k in variables.labels && variables.labels[k] != '')"
+      message: "The pod template must set the labels {{ join " and " .Values.policies.requiredLabels }}, with a value. They decide which team pays for the node."
+    - expression: "variables.containers.all(c, has(c.resources) && has(c.resources.requests) && 'cpu' in c.resources.requests && 'memory' in c.resources.requests)"
+      message: "Every container must request cpu and memory. Karpenter sizes the nodes from the requests."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: require-cost-allocation
+  labels:
+    {{- include "cost-aware-nodes.labels" . | nindent 4 }}
+spec:
+  policyName: require-cost-allocation
+  validationActions: [{{ .Values.policies.action }}]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        {{ .Values.policies.namespaceLabel.key }}: {{ .Values.policies.namespaceLabel.value | quote }}
+{{- end }}

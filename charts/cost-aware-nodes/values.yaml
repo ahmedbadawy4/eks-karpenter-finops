@@ -1,0 +1,83 @@
+# aws creates an EC2NodeClass for the Karpenter AWS provider.
+# kwok creates a KWOKNodeClass for the Karpenter KWOK provider. CI uses it to test the
+# NodePools on a kind cluster without AWS, see test/e2e.sh.
+provider: aws
+
+# aws only. Terraform exports both: terraform output -json nodes_chart_values
+clusterName: ""
+nodeRole: ""
+
+# Cost allocation tags. They are copied to every instance, volume and network interface
+# that Karpenter launches. Use the same keys as the Terraform default tags.
+tags: {}
+
+nodeClass:
+  name: default
+  amiAlias: al2023@latest
+  rootVolumeSize: 50Gi
+
+# One NodePool per kind of workload.
+#   general  Spot first, On-Demand as the fallback, idle and half-empty nodes are removed.
+#   stable   On-Demand only, tainted. Only pods that tolerate the taint run here, for example
+#            a database or a singleton that must not be interrupted.
+nodePools:
+  general:
+    capacityTypes: ["spot", "on-demand"]
+    architectures: ["amd64"]
+    # aws: instance families to choose from. The generation must be newer than the number.
+    instanceCategories: ["c", "m", "r"]
+    instanceGenerationGreaterThan: 4
+    # Largest instance in vCPUs. Smaller instances leave less idle capacity when they sit
+    # half empty, and Spot has more pools to choose from.
+    maxVcpu: 32
+    # Hard ceiling for the pool. Karpenter stops adding nodes when the total reaches it.
+    limits:
+      cpu: "200"
+      memory: 800Gi
+    # Replace every node after 30 days, so it gets a current AMI.
+    expireAfter: 720h
+    labels: {}
+    taints: []
+    disruption:
+      consolidationPolicy: WhenEmptyOrUnderutilized
+      consolidateAfter: 1m
+      # At most one in five nodes is removed or replaced at the same time.
+      budgets:
+        - nodes: "20%"
+  stable:
+    capacityTypes: ["on-demand"]
+    architectures: ["amd64"]
+    instanceCategories: ["m", "r"]
+    instanceGenerationGreaterThan: 4
+    maxVcpu: 16
+    limits:
+      cpu: "40"
+      memory: 160Gi
+    expireAfter: 720h
+    labels:
+      workload-class: stable
+    taints:
+      - key: workload-class
+        value: stable
+        effect: NoSchedule
+    disruption:
+      # Only an empty node is removed. A node that runs pods is left alone.
+      consolidationPolicy: WhenEmpty
+      consolidateAfter: 15m
+      budgets:
+        - nodes: "1"
+
+# Admission policies for the workloads in namespaces that carry the label below.
+policies:
+  enabled: true
+  # Deny rejects a workload that breaks a rule. Warn lets it through with a warning.
+  # Audit lets it through and records it in the audit log. Start with Warn on a cluster
+  # that already runs workloads.
+  action: Deny
+  namespaceLabel:
+    key: cost-governance
+    value: enforced
+  # Pod labels that every workload must set. They decide who pays for the node.
+  requiredLabels:
+    - team
+    - cost-center
