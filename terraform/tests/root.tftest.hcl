@@ -87,7 +87,7 @@ run "tags_are_activated_on_the_second_apply" {
   }
 
   assert {
-    condition     = module.finops.active_cost_allocation_tags == ["cost-center", "environment", "karpenter.sh/nodepool", "team"]
+    condition     = module.finops.active_cost_allocation_tags == tolist(["cost-center", "environment", "karpenter.sh/nodepool", "team"])
     error_message = "All four cost allocation tags must be activated."
   }
 }

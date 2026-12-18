@@ -95,7 +95,7 @@ run "tags_are_activated_on_request" {
   }
 
   assert {
-    condition     = output.active_cost_allocation_tags == ["cost-center", "team"]
+    condition     = output.active_cost_allocation_tags == tolist(["cost-center", "team"])
     error_message = "Both tag keys must be activated."
   }
 }

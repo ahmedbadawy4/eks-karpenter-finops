@@ -185,7 +185,10 @@ jobs:
           go-version-file: karpenter-src/go.mod
           cache-dependency-path: karpenter-src/go.sum
 
+      # ko needs a newer Go than Karpenter does, so this one step may download a toolchain.
       - name: Install ko
+        env:
+          GOTOOLCHAIN: auto
         run: go install "github.com/google/ko@${KO_VERSION}"
 
       - name: Install the Karpenter KWOK provider
