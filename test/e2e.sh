@@ -25,7 +25,13 @@ dump() {
   kubectl get nodepools,nodeclaims -o wide || true
   kubectl get nodes -L karpenter.sh/nodepool,karpenter.sh/capacity-type || true
   kubectl -n "$ns" get deploy,pods -o wide || true
-  kubectl -n kube-system logs deploy/karpenter --tail=80 || true
+  kubectl -n kube-system get pods -o wide || true
+  kubectl -n kube-system logs -l app=kwok-controller --tail=60 --all-containers || true
+  first=$(kubectl get nodes -l karpenter.sh/nodepool -o name | head -1)
+  if [ -n "$first" ]; then kubectl describe "$first" | head -70 || true; fi
+  echo "-- Karpenter errors, shortest form"
+  kubectl -n kube-system logs deploy/karpenter --tail=400 | jq -r 'select(.level == "ERROR") | .message + " " + ((.error // "") | tostring)' 2>/dev/null | sort | uniq -c | sort -rn | head -10 || true
+  kubectl -n kube-system logs deploy/karpenter --tail=40 | cut -c1-400 || true
   echo "::endgroup::"
 }
 trap 'rc=$?; if [ "$rc" -ne 0 ]; then dump; fi; exit "$rc"' EXIT
