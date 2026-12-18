@@ -15,7 +15,9 @@ export KIND_CLUSTER_NAME=$cluster
 
 # Build the Karpenter KWOK controller and load the image straight into the kind nodes.
 image=$(cd "$src" && KO_DOCKER_REPO=kind.local ko build sigs.k8s.io/karpenter/kwok)
-repository=${image%%:*}
+repository=${image%%@*}
+repository=${repository%%:*}
+echo "ko built $image, the repository is $repository"
 
 kubectl apply --server-side --force-conflicts -f "$src/kwok/charts/crds"
 helm upgrade --install karpenter "$src/kwok/charts" \
@@ -23,7 +25,14 @@ helm upgrade --install karpenter "$src/kwok/charts" \
   --set controller.image.repository="$repository" \
   --set controller.image.tag=latest \
   --set logLevel=debug \
-  --wait --timeout 5m
+  --wait --timeout 5m || {
+  echo "Karpenter did not become ready. Pod state and logs:" >&2
+  kubectl -n kube-system get pods -o wide >&2 || true
+  kubectl -n kube-system describe pod -l app.kubernetes.io/name=karpenter >&2 || true
+  kubectl -n kube-system logs -l app.kubernetes.io/name=karpenter --tail=100 --all-containers >&2 || true
+  kubectl -n kube-system logs -l app.kubernetes.io/name=karpenter --previous --tail=100 --all-containers >&2 || true
+  exit 1
+}
 
 # Like the system node group on EKS: keep test pods off the kind node that runs the
 # controllers, so they need a Karpenter node. The controllers tolerate this taint.
