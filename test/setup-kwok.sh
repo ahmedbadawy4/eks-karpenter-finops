@@ -11,8 +11,13 @@ cluster=${2:?kind cluster name}
 export KIND_CLUSTER_NAME=$cluster
 
 # The KWOK controller that simulates the nodes and their pods.
-(cd "$src" && ./hack/install-kwok.sh)
-kubectl -n kube-system rollout status deploy/kwok-controller-a --timeout=180s
+# The script asks for 2 CPU and 4 GiB by default, which does not fit on a small CI runner.
+(cd "$src" && CPU_RESOURCES=500m MEMORY_RESOURCES=1Gi ./hack/install-kwok.sh)
+kubectl -n kube-system rollout status deploy/kwok-controller-a --timeout=180s || {
+  kubectl -n kube-system get pods -o wide >&2 || true
+  kubectl -n kube-system describe pod -l app=kwok-controller >&2 || true
+  exit 1
+}
 
 # Build the Karpenter KWOK controller and load the image straight into the kind nodes.
 image=$(cd "$src" && KO_DOCKER_REPO=kind.local ko build sigs.k8s.io/karpenter/kwok)
