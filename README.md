@@ -2,7 +2,7 @@
 
 A reference setup for running EKS so that the bill can be explained and kept under control. Terraform creates the cluster, a small fixed node group for the add-ons, the AWS resources that Karpenter needs, and the cost controls: a monthly budget, anomaly alerts and cost allocation tags. A Helm chart creates the Karpenter node pools (Spot first, idle nodes removed) and admission policies that reject workloads that no team can be charged for. A Python script reports the spend by team.
 
-It is a reference setup, not a production platform. [Limits](#limits) lists what it leaves out and what CI does not prove.
+It is an experimental example that shows the approach. It is a reference setup, not a production platform, and it is not deployed anywhere: CI has no AWS credentials and never applies anything to an account. [Limits](#limits) lists what it leaves out and what CI does not prove.
 
 ## How the pieces save or explain money
 
