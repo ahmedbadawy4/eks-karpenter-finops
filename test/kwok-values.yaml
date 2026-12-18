@@ -1,0 +1,25 @@
+# Values for the chart in the CI test. Small limits and short timers keep the test fast.
+# Everything else comes from the chart defaults.
+provider: kwok
+
+nodePools:
+  general:
+    maxVcpu: 16
+    limits:
+      cpu: "16"
+      memory: 1000Gi
+    disruption:
+      consolidationPolicy: WhenEmptyOrUnderutilized
+      consolidateAfter: 20s
+      budgets:
+        - nodes: "100%"
+  stable:
+    maxVcpu: 8
+    limits:
+      cpu: "8"
+      memory: 1000Gi
+    disruption:
+      consolidationPolicy: WhenEmpty
+      consolidateAfter: 20s
+      budgets:
+        - nodes: "100%"

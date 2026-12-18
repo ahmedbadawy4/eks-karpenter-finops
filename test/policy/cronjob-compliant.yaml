@@ -1,0 +1,23 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: report
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            team: platform
+            cost-center: "1000"
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: report
+              image: public.ecr.aws/docker/library/busybox:1.37
+              command: ["true"]
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 64Mi

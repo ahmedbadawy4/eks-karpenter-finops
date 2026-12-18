@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: no-labels
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: no-labels
+  template:
+    metadata:
+      labels:
+        app: no-labels
+        team: platform
+    spec:
+      containers:
+        - name: app
+          image: public.ecr.aws/docker/library/nginx:1.27
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi

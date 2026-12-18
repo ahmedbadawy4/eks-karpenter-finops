@@ -1,0 +1,14 @@
+environment  = "dev"
+cluster_name = "shop"
+
+kubernetes_version = "1.34"
+
+# Who pays: these become cost allocation tags on every resource and every node.
+team        = "platform"
+cost_center = "1000"
+
+# Your own public IP address followed by /32.
+api_allowed_cidrs = ["203.0.113.10/32"]
+
+monthly_budget_usd = 300
+alert_emails       = ["finops@example.com"]

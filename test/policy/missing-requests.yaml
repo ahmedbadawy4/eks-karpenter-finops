@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: no-requests
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: no-requests
+  template:
+    metadata:
+      labels:
+        app: no-requests
+        team: platform
+        cost-center: "1000"
+    spec:
+      containers:
+        - name: app
+          image: public.ecr.aws/docker/library/nginx:1.27
+          resources:
+            requests:
+              cpu: 100m

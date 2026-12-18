@@ -1,0 +1,49 @@
+# A stateless web service that can run on Spot. Applying it to a namespace with the label
+# cost-governance=enforced works only because it sets the cost labels and the requests.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+        team: platform
+        cost-center: "1000"
+    spec:
+      # Time to finish requests after a Spot interruption notice. Keep it well under the two
+      # minutes that AWS gives.
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: web
+      containers:
+        - name: web
+          image: public.ecr.aws/docker/library/nginx:1.27
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              memory: 512Mi
+---
+# Consolidation and Spot interruptions drain nodes. The budget lets them evict one replica at
+# a time, so the service stays up while nodes are replaced.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: web

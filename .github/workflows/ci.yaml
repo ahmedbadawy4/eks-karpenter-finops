@@ -1,0 +1,222 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
+  # Versions of the software under test. Dependabot does not update these.
+  KARPENTER_CORE_VERSION: v1.15.3
+  KARPENTER_AWS_VERSION: v1.15.5
+  KO_VERSION: v0.19.2
+
+jobs:
+  terraform:
+    name: Terraform
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - name: Create the provider cache folder
+        run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
+
+      - name: Check the formatting
+        run: terraform fmt -check -recursive -diff
+
+      # This downloads the VPC, EKS and Karpenter modules from the Terraform registry.
+      - name: Initialise without the remote state
+        run: terraform init -backend=false
+
+      # The inputs of the community modules are checked here: a wrong name fails.
+      - name: Validate
+        run: terraform validate
+
+      # The steps below run even when an earlier one failed, so one run shows every problem.
+      # The tests use a mock AWS provider and replace the community modules by their outputs.
+      # They need no AWS account and create nothing.
+      - name: Test the root module
+        if: ${{ !cancelled() }}
+        run: terraform test
+
+      - name: Test the finops module
+        if: ${{ !cancelled() }}
+        run: |
+          terraform -chdir=modules/finops init -backend=false -input=false
+          terraform -chdir=modules/finops validate
+          terraform -chdir=modules/finops test
+
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6
+        if: ${{ !cancelled() }}
+        with:
+          tflint_version: v0.66.0
+
+      - name: Lint with tflint
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          tflint --init --config "$GITHUB_WORKSPACE/.tflint.hcl"
+          tflint --recursive --config "$GITHUB_WORKSPACE/.tflint.hcl" --format compact
+
+      # Advisory: findings are shown in the log but do not fail the job.
+      - name: Scan with Checkov
+        if: ${{ !cancelled() }}
+        uses: bridgecrewio/checkov-action@b782b35c8411ff565b881fba67ceebdb426d7dc4 # v12
+        with:
+          directory: terraform
+          framework: terraform
+          soft_fail: true
+
+  chart:
+    name: Helm charts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - name: Lint and render the node chart for both providers
+        run: |
+          helm lint charts/cost-aware-nodes --set provider=aws --set clusterName=ci --set nodeRole=ci-node
+          helm lint charts/cost-aware-nodes -f test/kwok-values.yaml
+          helm template nodes charts/cost-aware-nodes --set provider=aws --set clusterName=ci --set nodeRole=ci-node > /dev/null
+          helm template nodes charts/cost-aware-nodes -f test/kwok-values.yaml > /dev/null
+
+      - name: The aws provider refuses to render without a node role or a cluster name
+        run: |
+          if helm template nodes charts/cost-aware-nodes --set provider=aws --set clusterName=ci 2>err.txt; then
+            echo "expected an error for the missing nodeRole"; exit 1
+          fi
+          grep -q "nodeRole is required" err.txt
+          if helm template nodes charts/cost-aware-nodes --set provider=aws --set nodeRole=ci-node 2>err.txt; then
+            echo "expected an error for the missing clusterName"; exit 1
+          fi
+          grep -q "clusterName is required" err.txt
+
+      - name: Render the Karpenter chart with the repository values
+        run: |
+          helm template karpenter "oci://public.ecr.aws/karpenter/karpenter" --version "${KARPENTER_AWS_VERSION#v}" \
+            --namespace kube-system -f deploy/karpenter-values.yaml \
+            --set settings.clusterName=ci --set settings.interruptionQueue=ci > rendered.yaml
+          grep -q 'SpotToSpotConsolidation=true' rendered.yaml
+          grep -q 'karpenter.sh/controller: "true"' rendered.yaml
+
+  scripts:
+    name: Cost report script
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scripts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the pinned dependencies
+        run: pip install --require-hashes -r requirements-dev.txt
+
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Type check
+        run: mypy cost_report.py tests
+
+      - name: Test
+        run: pytest
+
+  kwok:
+    name: Karpenter on kind (KWOK)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: ci
+
+      # Part 1: the manifests for AWS are checked by the API server against the real
+      # Karpenter AWS CRDs, including their validation rules. No controller is needed.
+      - name: Check the aws provider manifests against the Karpenter AWS CRDs
+        run: |
+          mkdir aws-crds
+          base="https://raw.githubusercontent.com/aws/karpenter-provider-aws/${KARPENTER_AWS_VERSION}/pkg/apis/crds"
+          for crd in karpenter.sh_nodepools karpenter.sh_nodeclaims karpenter.k8s.aws_ec2nodeclasses; do
+            curl -fsSL "$base/$crd.yaml" -o "aws-crds/$crd.yaml"
+          done
+          kubectl apply --server-side -f aws-crds
+          kubectl wait --for=condition=Established crd/nodepools.karpenter.sh crd/ec2nodeclasses.karpenter.k8s.aws --timeout=60s
+          helm template nodes charts/cost-aware-nodes \
+            --set provider=aws --set clusterName=ci --set nodeRole=ci-node \
+            --set tags.team=platform --set tags.cost-center=1000 \
+            | kubectl apply --dry-run=server -f -
+
+      # Part 2: the Karpenter KWOK provider. It creates fake nodes, so Karpenter schedules,
+      # limits and consolidates for real, without an AWS account.
+      - name: Get the Karpenter source
+        run: git clone --depth 1 --branch "$KARPENTER_CORE_VERSION" https://github.com/kubernetes-sigs/karpenter karpenter-src
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: karpenter-src/go.mod
+          cache-dependency-path: karpenter-src/go.sum
+
+      # ko needs a newer Go than Karpenter does, so this one step may download a toolchain.
+      - name: Install ko
+        env:
+          GOTOOLCHAIN: auto
+        run: go install "github.com/google/ko@${KO_VERSION}"
+
+      - name: Install the Karpenter KWOK provider
+        run: test/setup-kwok.sh karpenter-src ci
+
+      - name: Run the behaviour tests
+        run: test/e2e.sh
+
+  pre-commit:
+    name: Pre-commit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      # Validate, tflint and tests run in the terraform job. The docs hook needs the
+      # terraform-docs program, so it runs only on a computer where it is installed.
+      - name: Run the format and file hooks
+        env:
+          SKIP: terraform_validate,terraform_tflint,terraform_docs
+        run: |
+          pip install pre-commit
+          pre-commit run --all-files --show-diff-on-failure
