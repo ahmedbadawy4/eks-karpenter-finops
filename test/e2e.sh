@@ -51,7 +51,17 @@ wait_until() {
 nodes_json() { kubectl get nodes -l "karpenter.sh/nodepool=$1" -o json; }
 node_count() { nodes_json "$1" | jq '.items | length'; }
 capacity_types() { nodes_json "$1" | jq -r '[.items[].metadata.labels["karpenter.sh/capacity-type"]] | unique | join(",")'; }
-cpu_capacity() { nodes_json "$1" | jq '[.items[].status.capacity.cpu | tonumber] | add // 0'; }
+# The CPU that Karpenter counts against the pool limit, in millicores. The status shows it as
+# 14500m or 16 or nothing at all.
+pool_millicores() {
+  local value
+  value=$(kubectl get nodepool "$1" -o jsonpath='{.status.resources.cpu}')
+  case $value in
+    "") echo 0 ;;
+    *m) echo "${value%m}" ;;
+    *) echo $((value * 1000)) ;;
+  esac
+}
 ready_replicas() { kubectl -n "$ns" get deploy "$1" -o jsonpath='{.status.readyReplicas}' | sed 's/^$/0/'; }
 pending_pods() { kubectl -n "$ns" get pods --field-selector=status.phase=Pending -o name | wc -l | tr -d ' '; }
 
@@ -119,9 +129,10 @@ spec:
 YAML
 wait_until "some burst pods stay Pending" 180 has_pending
 sleep 30
-cpu=$(cpu_capacity general)
-[ "$(echo "$cpu <= 16" | bc)" = "1" ] || fail "general pool has $cpu vCPU, the limit is 16"
-pass "general pool stops at $cpu vCPU, below its limit of 16"
+millicores=$(pool_millicores general)
+[ "$millicores" -gt 0 ] || fail "the general pool reports no CPU"
+[ "$millicores" -le 16000 ] || fail "general pool has ${millicores}m CPU, the limit is 16"
+pass "general pool stops at ${millicores}m CPU, within its limit of 16"
 [ "$(pending_pods)" -gt 0 ] || fail "expected Pending pods while the pool is at its limit"
 
 echo "== 4. Consolidation"
