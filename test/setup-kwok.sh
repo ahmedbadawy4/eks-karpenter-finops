@@ -20,11 +20,16 @@ repository=${repository%%:*}
 echo "ko built $image, the repository is $repository"
 
 kubectl apply --server-side --force-conflicts -f "$src/kwok/charts/crds"
+
+# The deployment template of this chart version reads staticCapacity and capacityBuffer, but
+# its values.yaml does not define them, so they must be set or the controller fails to start.
 helm upgrade --install karpenter "$src/kwok/charts" \
   --namespace kube-system --skip-crds \
   --set controller.image.repository="$repository" \
   --set controller.image.tag=latest \
   --set logLevel=debug \
+  --set settings.featureGates.staticCapacity=false \
+  --set settings.featureGates.capacityBuffer=false \
   --wait --timeout 5m || {
   echo "Karpenter did not become ready. Pod state and logs:" >&2
   kubectl -n kube-system get pods -o wide >&2 || true
