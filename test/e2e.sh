@@ -80,7 +80,8 @@ wait_until "2 ledger replicas are ready" 300 replicas_ready ledger 2
 [ "$(capacity_types stable)" = "on-demand" ] || fail "stable nodes must all be On-Demand, got: $(capacity_types stable)"
 pass "every stable node is On-Demand"
 stable_nodes=$(nodes_json stable | jq -r '[.items[].metadata.name]')
-strangers=$(kubectl get pods -A -o json | jq --argjson nodes "$stable_nodes" \
+# System DaemonSets such as kube-proxy tolerate every taint, so only the test namespace is checked.
+strangers=$(kubectl -n "$ns" get pods -o json | jq --argjson nodes "$stable_nodes" \
   '[.items[] | select(.spec.nodeName as $n | $nodes | index($n)) | select(.metadata.labels.app != "ledger")] | length')
 [ "$strangers" = "0" ] || fail "$strangers pod(s) without the toleration run on stable nodes"
 pass "only ledger pods run on stable nodes"
